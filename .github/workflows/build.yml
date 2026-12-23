@@ -14,32 +14,48 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
       - name: Unpack project zip
+        shell: bash
         run: |
-          unzip -q CampMesh-project-clean.zip -d unpacked
-          cp -r unpacked/CampMesh-main/. .
+          set -euo pipefail
+          mapfile -t zips < <(ls -1 *.zip 2>/dev/null || true)
+          if [ "${#zips[@]}" -ne 1 ]; then
+            echo "Expected exactly one project zip in the repo root, found ${#zips[@]}."; exit 1
+          fi
+          rm -rf unpacked && mkdir unpacked
+          unzip -q "${zips[0]}" -d unpacked
+          src="$(find unpacked -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          cp -a "$src"/. .
           rm -rf unpacked
           rm -f .github/workflows/build-all.yml
+          test -f settings.gradle.kts && test -f app/build.gradle.kts
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: android-actions/setup-android@v4
         with:
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - run: sdkmanager "platforms;android-36"
+
+      - name: Install Android platform
+        run: sdkmanager "platforms;android-36"
+
       - name: Build debug APK
-        working-directory: CampMesh
         run: gradle assembleDebug --no-daemon
+
       - name: Upload Android debug APK
         uses: actions/upload-artifact@v4
         with:
           name: CampMesh-Android-debug-APK
-          path: CampMesh/app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -48,27 +64,37 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
       - name: Unpack project zip
         shell: pwsh
         run: |
-          Expand-Archive -Path CampMesh-project-clean.zip -DestinationPath unpacked
-          Copy-Item -Path unpacked\CampMesh-main\* -Destination . -Recurse -Force
+          $zips = @(Get-ChildItem -Path . -Filter *.zip -File)
+          if ($zips.Count -ne 1) { throw "Expected exactly one project zip in the repo root, found $($zips.Count)." }
+          Expand-Archive -Path $zips[0].FullName -DestinationPath unpacked -Force
+          $src = Get-ChildItem -Path unpacked -Directory | Select-Object -First 1
+          Copy-Item -Path (Join-Path $src.FullName '*') -Destination . -Recurse -Force
           Remove-Item -Recurse -Force unpacked
+          Remove-Item -Force '.github\workflows\build-all.yml' -ErrorAction SilentlyContinue
+          if (-not (Test-Path 'laptop\package.json')) { throw 'laptop\package.json is missing from the zip.' }
+
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+
       - name: Install dependencies
-        working-directory: CampMesh/laptop
+        working-directory: laptop
         run: npm install --no-audit --no-fund
+
       - name: Build Windows installer
-        working-directory: CampMesh/laptop
+        working-directory: laptop
         run: npm run dist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
           name: CampMesh-Windows-installer
-          path: CampMesh/laptop/dist/*.exe
+          path: laptop/dist/*.exe
           if-no-files-found: error
           retention-days: 14
