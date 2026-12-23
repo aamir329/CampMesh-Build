@@ -85,6 +85,10 @@ jobs:
         working-directory: laptop
         run: npm install --no-audit --no-fund
 
+      - name: Check every desktop file is packaged
+        working-directory: laptop
+        run: node check-packaging.js
+
       - name: Build Windows installer
         working-directory: laptop
         run: npm run dist
